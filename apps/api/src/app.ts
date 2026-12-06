@@ -1,4 +1,4 @@
-import { prisma } from "@netskope/database";
+import { prisma, startStuckJobReconciler } from "@netskope/database";
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import Fastify, { type FastifyInstance } from "fastify";
@@ -73,7 +73,12 @@ export async function buildApp(): Promise<FastifyInstance> {
   app.decorate("replayQueue", replayQueue);
   app.decorateRequest("authUser", null);
 
+  // Recover abandoned scans even when the browser worker is down so the
+  // partial unique index does not permanently block a URL.
+  const stopReconciler = startStuckJobReconciler(app.log);
+
   app.addHook("onClose", async () => {
+    stopReconciler();
     await scanQueue.close();
     await replayQueue.close();
     redis.disconnect();
