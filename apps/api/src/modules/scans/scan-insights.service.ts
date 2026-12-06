@@ -1,10 +1,25 @@
 import { Prisma, RequestClass, prisma } from "@netskope/database";
-import { compareEndpoints, isApiObservation, median, percentile, regressionTests, round as roundMs } from "@netskope/shared/inspection";
+import {
+  classifyTraffic,
+  compareEndpoints,
+  describeOperation,
+  identifyEndpoint,
+  isApiObservation,
+  median,
+  partyOf,
+  percentile,
+  regressionTests,
+  round as roundMs,
+  siteOf,
+  type Party,
+  type TrafficKind,
+} from "@netskope/shared/inspection";
 import { AppError } from "../../lib/errors.js";
 import { toObservedCall, type InsightRow } from "./observe.js";
 import { getScan } from "./scans.service.js";
 
 const REQUEST_CLASSES = new Set(["DOCUMENT", "STATIC", "API", "OTHER"]);
+const TRAFFIC_KINDS = new Set<TrafficKind>(["api", "telemetry", "asset", "preflight", "framework", "document", "static", "other"]);
 const DEFAULT_LIMIT = 200;
 const MAX_LIMIT = 500;
 
@@ -21,6 +36,15 @@ export interface RequestSummary {
   mimeType: string | null;
   bodySize: number | null;
   totalDuration: number | null;
+  /** What this request is for a developer: api, telemetry, asset, preflight, framework, document, static, other. */
+  kind: TrafficKind;
+  kindReason: string;
+  service: string | null;
+  party: Party;
+  /** GraphQL operation, JSON-RPC method, or gRPC method when one was identified. */
+  operation: string | null;
+  /** Endpoint template with dynamic ids replaced, e.g. /api/users/{id}. */
+  pathTemplate: string;
 }
 
 export interface RequestDetail extends RequestSummary {
@@ -72,6 +96,13 @@ export interface AnalyticsReport {
   statusDistribution: { label: string; count: number }[];
   resourceDistribution: { label: string; count: number }[];
   requestsOverTime: { label: string; count: number }[];
+  /** Requests per traffic kind, so the UI can say how much noise was set aside. */
+  traffic: { kind: TrafficKind; count: number }[];
+  endpointCount: number;
+  firstPartyApiCount: number;
+  thirdPartyApiCount: number;
+  /** Hosts the page talked to, with what kind of traffic they carried. */
+  services: { host: string; service: string | null; party: Party; kinds: TrafficKind[]; count: number; apiCount: number }[];
 }
 
 type StoredRequest = InsightRow;
@@ -89,9 +120,11 @@ export async function listScanRequests(
     sort?: string;
     limit?: string;
     initiator?: string;
+    kind?: string;
   },
 ): Promise<{ requests: RequestSummary[] }> {
-  await getScan(userId, scanId);
+  const scan = await getScan(userId, scanId);
+  const kinds = parseKinds(query.kind);
   const where: Prisma.NetworkRequestWhereInput = { scanId };
   if (query.q) {
     where.url = { contains: query.q, mode: "insensitive" };
@@ -115,13 +148,16 @@ export async function listScanRequests(
   const initiated = query.initiator
     ? rows.filter((row) => JSON.stringify(row.initiator ?? "").toLowerCase().includes(query.initiator?.toLowerCase() ?? ""))
     : rows;
-  const sorted = sortRows(initiated, query.sort).slice(0, parseRequestLimit(query.limit));
+  const summaries = initiated.map((row) => summarize(row, scan.url));
+  const kept = kinds ? summaries.filter((item) => kinds.has(item.kind)) : summaries;
+  const byId = new Map(kept.map((item) => [item.id, item]));
+  const sorted = sortRows(initiated.filter((row) => byId.has(row.id)), query.sort).slice(0, parseRequestLimit(query.limit));
 
-  return { requests: sorted.map(summarize) };
+  return { requests: sorted.map((row) => byId.get(row.id)!) };
 }
 
 export async function getScanRequest(userId: string, scanId: string, requestRowId: string): Promise<RequestDetail> {
-  await getScan(userId, scanId);
+  const scan = await getScan(userId, scanId);
   const row = await prisma.networkRequest.findFirst({
     where: { id: requestRowId, scanId },
     include,
@@ -129,7 +165,7 @@ export async function getScanRequest(userId: string, scanId: string, requestRowI
   if (!row) {
     throw new AppError(404, "NOT_FOUND", "Request not found.");
   }
-  return detail(row);
+  return detail(row, scan.url);
 }
 
 export async function scanAnalytics(userId: string, scanId: string): Promise<AnalyticsReport> {
@@ -219,7 +255,7 @@ export async function exportScan(userId: string, scanId: string, format: string 
     throw new AppError(400, "VALIDATION_ERROR", "format must be json or csv.");
   }
   return {
-    body: JSON.stringify({ scan, requests: rows.map(detail) }, null, 2),
+    body: JSON.stringify({ scan, requests: rows.map((row) => detail(row, scan.url)) }, null, 2),
     contentType: "application/json; charset=utf-8",
     filename: `scan-${scan.id}.json`,
   };
@@ -233,7 +269,14 @@ async function loadRows(scanId: string): Promise<StoredRequest[]> {
   });
 }
 
-function summarize(row: StoredRequest): RequestSummary {
+function summarize(row: StoredRequest, pageUrl: string): RequestSummary {
+  const traffic = classifyTraffic({
+    method: row.method,
+    url: row.url,
+    resourceType: row.resourceType,
+    requestClass: row.requestClass,
+    mimeType: row.response?.mimeType ?? null,
+  });
   return {
     id: row.id,
     requestId: row.requestId,
@@ -247,12 +290,18 @@ function summarize(row: StoredRequest): RequestSummary {
     mimeType: row.response?.mimeType ?? null,
     bodySize: row.response?.bodySize ?? null,
     totalDuration: row.timing?.totalDuration ?? null,
+    kind: traffic.kind,
+    kindReason: traffic.reason,
+    service: traffic.service,
+    party: partyOf(row.url, pageUrl),
+    operation: traffic.kind === "api" ? describeOperation(row.url, row.requestPayload) : null,
+    pathTemplate: identifyEndpoint(row.method, row.url).path,
   };
 }
 
-function detail(row: StoredRequest): RequestDetail {
+function detail(row: StoredRequest, pageUrl: string): RequestDetail {
   return {
-    ...summarize(row),
+    ...summarize(row, pageUrl),
     requestHeaders: row.requestHeaders,
     requestPayload: row.requestPayload,
     requestPayloadTruncated: row.requestPayloadTruncated ?? false,
@@ -320,6 +369,19 @@ function sortRows(rows: StoredRequest[], sort: string | undefined): StoredReques
     return copy.sort((a, b) => (a.response?.statusCode ?? 999) - (b.response?.statusCode ?? 999));
   }
   return copy;
+}
+
+function parseKinds(value: string | undefined): Set<TrafficKind> | null {
+  if (!value) {
+    return null;
+  }
+  const kinds = value.split(",").map((item) => item.trim().toLowerCase()).filter(Boolean);
+  for (const kind of kinds) {
+    if (!TRAFFIC_KINDS.has(kind as TrafficKind)) {
+      throw new AppError(400, "VALIDATION_ERROR", "kind must be a comma list of api, telemetry, asset, preflight, framework, document, static, other.");
+    }
+  }
+  return new Set(kinds as TrafficKind[]);
 }
 
 function parseRequestLimit(value: string | undefined): number {
@@ -415,19 +477,29 @@ function apiAnalytics(rows: StoredRequest[], pageUrl: string): Omit<
   AnalyticsReport,
   "requestCount" | "failedCount" | "averageLatencyMs" | "duplicateGroups" | "duplicates" | "slow" | "distribution"
 > {
-  let pageHost = "";
+  let pageSite = "";
   try {
-    pageHost = new URL(pageUrl).host;
+    pageSite = siteOf(new URL(pageUrl).host);
   } catch {
-    pageHost = "";
+    pageSite = "";
   }
+  const classified = rows.map((row) => ({
+    row,
+    traffic: classifyTraffic({
+      method: row.method,
+      url: row.url,
+      resourceType: row.resourceType,
+      requestClass: row.requestClass,
+      mimeType: row.response?.mimeType ?? null,
+    }),
+  }));
   const apiRows = rows.filter((row) => isApiObservation(toObservedCall(row, false)));
   const apiDurations = apiRows.map((row) => row.timing?.totalDuration).filter((value): value is number => value !== null && value !== undefined);
   const successful = apiRows.filter((row) => !isFailed(row)).length;
   const endpointLatency = new Map<string, { key: string; totalDuration: number; statusCode: number | null }>();
   const endpointCounts = new Map<string, number>();
   for (const row of apiRows) {
-    const key = `${row.method} ${safePath(row.url)}`;
+    const key = identifyEndpoint(row.method, row.url).key;
     endpointCounts.set(key, (endpointCounts.get(key) ?? 0) + 1);
     const duration = row.timing?.totalDuration;
     if (duration === null || duration === undefined) {
@@ -442,12 +514,36 @@ function apiAnalytics(rows: StoredRequest[], pageUrl: string): Omit<
   let thirdPartyCount = 0;
   for (const row of rows) {
     const host = safeHost(row.url);
-    if (!host || host === pageHost || (pageHost && host.endsWith(`.${pageHost}`))) {
+    if (!host || siteOf(host) === pageSite) {
       continue;
     }
     thirdPartyCount += 1;
     domains.set(host, (domains.get(host) ?? 0) + 1);
   }
+  const traffic = new Map<TrafficKind, number>();
+  const services = new Map<string, AnalyticsReport["services"][number]>();
+  for (const { row, traffic: item } of classified) {
+    traffic.set(item.kind, (traffic.get(item.kind) ?? 0) + 1);
+    const host = safeHost(row.url);
+    if (!host) {
+      continue;
+    }
+    const entry = services.get(host) ?? {
+      host,
+      service: item.service,
+      party: siteOf(host) === pageSite ? ("first" as const) : ("third" as const),
+      kinds: [],
+      count: 0,
+      apiCount: 0,
+    };
+    entry.count += 1;
+    entry.service = entry.service ?? item.service;
+    if (!entry.kinds.includes(item.kind)) entry.kinds.push(item.kind);
+    if (item.kind === "api") entry.apiCount += 1;
+    services.set(host, entry);
+  }
+  const firstPartyApiCount = apiRows.filter((row) => siteOf(safeHost(row.url)) === pageSite).length;
+  const endpointKeys = new Set(apiRows.map((row) => identifyEndpoint(row.method, row.url).key));
   return {
     apiRequestCount: apiRows.length,
     successfulApiCount: successful,
@@ -468,6 +564,11 @@ function apiAnalytics(rows: StoredRequest[], pageUrl: string): Omit<
     statusDistribution: statusDistribution(rows),
     resourceDistribution: resourceDistribution(rows),
     requestsOverTime: overTime(rows),
+    traffic: [...traffic.entries()].map(([kind, count]) => ({ kind, count })).sort((a, b) => b.count - a.count),
+    endpointCount: endpointKeys.size,
+    firstPartyApiCount,
+    thirdPartyApiCount: apiRows.length - firstPartyApiCount,
+    services: [...services.values()].sort((a, b) => b.apiCount - a.apiCount || b.count - a.count).slice(0, 24),
   };
 }
 
@@ -525,14 +626,5 @@ function safeHost(url: string): string {
     return new URL(url).host;
   } catch {
     return "";
-  }
-}
-
-function safePath(url: string): string {
-  try {
-    const parsed = new URL(url);
-    return `${parsed.host}${parsed.pathname}`;
-  } catch {
-    return url;
   }
 }

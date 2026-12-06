@@ -11,3 +11,5 @@ export { buildDependencyGraph } from "./graph";
 export type { DependencyGraph, GraphEdge, GraphNode } from "./graph";
 export { prepareReplayRequest } from "./replay";
 export type { PreparedReplay, ReplayDraft } from "./replay";
+export { classifyTraffic, describeOperation, isApiTraffic, partyOf, siteOf } from "./traffic";
+export type { Party, TrafficClassification, TrafficInput, TrafficKind } from "./traffic";
