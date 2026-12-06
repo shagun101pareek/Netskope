@@ -1,12 +1,15 @@
 import { Prisma, prisma } from "@netskope/database";
 import {
   buildDependencyGraph,
+  classifyTraffic,
+  describeOperation,
   generateObservedTests,
   identifyEndpoint,
   inferSchema,
   isApiObservation,
   median,
   parseJsonBody,
+  partyOf,
   percentile,
   round,
   type GeneratedTest,
@@ -33,7 +36,16 @@ export async function listEndpoints(
 ) {
   const scan = await getScan(userId, scanId);
   const rows = await loadRows(scanId);
-  const filtered = rows.filter((row) => isApiObservation(toObservedCall(row, scan.captureBodies)) && matches(row, query));
+  const setAside = new Map<string, number>();
+  const apiRows = rows.filter((row) => {
+    if (isApiObservation(toObservedCall(row, scan.captureBodies))) {
+      return true;
+    }
+    const kind = trafficOf(row).kind;
+    setAside.set(kind, (setAside.get(kind) ?? 0) + 1);
+    return false;
+  });
+  const filtered = apiRows.filter((row) => matches(row, query));
   const groups = new Map<string, InsightRow[]>();
   for (const row of filtered) {
     const identity = identifyEndpoint(row.method, row.url);
@@ -48,11 +60,24 @@ export async function listEndpoints(
     const sizes = group.map((row) => row.response?.bodySize).filter((value): value is number => value !== null && value !== undefined);
     const successes = group.filter((row) => !failed(row)).length;
     const latest = [...group].sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime())[0];
+    const operations = [...new Set(group.map((row) => describeOperation(row.url, row.requestPayload)).filter((value): value is string => Boolean(value)))];
+    const queryKeys = [...new Set(group.flatMap((row) => queryNames(row.url)))].slice(0, 24);
+    const statuses = [...new Set(group.map((row) => row.response?.statusCode).filter((value): value is number => typeof value === "number"))].sort();
+    const contentType = group.map((row) => row.response?.mimeType).find((value): value is string => Boolean(value)) ?? null;
     return {
       key,
       method: identity.method,
       host: identity.host,
       path: identity.path,
+      party: partyOf(group[0]?.url ?? "", scan.url),
+      service: trafficOf(group[0]!).service,
+      operations: operations.slice(0, 12),
+      queryKeys,
+      statuses,
+      contentType,
+      sampleUrl: group[0]?.url ?? "",
+      hasRequestBody: group.some((row) => Boolean(row.requestPayload)),
+      hasResponseBody: group.some((row) => Boolean(row.response?.responseBody)),
       calls: group.length,
       successCount: successes,
       failureCount: group.length - successes,
@@ -65,8 +90,13 @@ export async function listEndpoints(
     };
   });
 
-  endpoints.sort((a, b) => b.calls - a.calls || a.key.localeCompare(b.key));
-  return { endpoints };
+  endpoints.sort((a, b) => (a.party === b.party ? 0 : a.party === "first" ? -1 : 1) || b.calls - a.calls || a.key.localeCompare(b.key));
+  return {
+    endpoints,
+    totalRequests: rows.length,
+    apiRequests: apiRows.length,
+    setAside: [...setAside.entries()].map(([kind, count]) => ({ kind, count })).sort((a, b) => b.count - a.count),
+  };
 }
 
 export async function listInvocations(userId: string, scanId: string, key: string) {
@@ -252,6 +282,25 @@ function matches(row: InsightRow, query: { method?: string; status?: string; dom
     return false;
   }
   return true;
+}
+
+function trafficOf(row: InsightRow) {
+  return classifyTraffic({
+    method: row.method,
+    url: row.url,
+    resourceType: row.resourceType,
+    requestClass: row.requestClass,
+    mimeType: row.response?.mimeType ?? null,
+  });
+}
+
+/** Query parameter names only. Values are often ids or tokens and are shown per call instead. */
+function queryNames(url: string): string[] {
+  try {
+    return [...new URL(url).searchParams.keys()];
+  } catch {
+    return [];
+  }
 }
 
 function failed(row: InsightRow): boolean {

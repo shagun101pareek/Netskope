@@ -1,3 +1,5 @@
+import { isApiTraffic } from "./traffic";
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MONGO = /^[0-9a-f]{24}$/i;
 const LONG_HEX = /^[0-9a-f]{16,}$/i;
@@ -47,24 +49,15 @@ export function normalizePath(pathname: string): string {
     .join("/");
 }
 
+/** True for application API calls. Telemetry, assets, preflights and framework payloads are excluded. */
 export function isApiObservation(input: {
+  method?: string | null;
   requestClass: string | null;
   resourceType: string | null;
   mimeType: string | null;
   url: string;
 }): boolean {
-  if (input.requestClass === "DOCUMENT" || input.requestClass === "STATIC") {
-    return false;
-  }
-  if (input.requestClass === "API") {
-    return true;
-  }
-  const resource = input.resourceType?.toLowerCase() ?? "";
-  if (resource === "xhr" || resource === "fetch" || resource === "eventsource" || resource === "websocket") {
-    return true;
-  }
-  const mime = input.mimeType?.toLowerCase() ?? "";
-  return mime.includes("json") || mime.includes("xml") || mime.includes("graphql");
+  return isApiTraffic(input);
 }
 
 function safeDecode(segment: string): string {

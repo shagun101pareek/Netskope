@@ -16,7 +16,7 @@ describe("acknowledgeScan", () => {
     await prisma.$disconnect();
   });
 
-  it("moves a pending scan to running and ignores a second delivery", async () => {
+  it("moves a pending scan to running and refreshes startedAt on redelivery", async () => {
     const user = await prisma.user.create({
       data: { email, passwordHash: "not-used" },
     });
@@ -27,11 +27,16 @@ describe("acknowledgeScan", () => {
     scanId = scan.id;
 
     await acknowledgeScan(scanId);
+    const first = await prisma.scan.findUniqueOrThrow({ where: { id: scanId } });
+    expect(first.status).toBe("RUNNING");
+    expect(first.startedAt).toBeInstanceOf(Date);
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
     await acknowledgeScan(scanId);
 
     const stored = await prisma.scan.findUniqueOrThrow({ where: { id: scanId } });
     expect(stored.status).toBe("RUNNING");
-    expect(stored.startedAt).toBeInstanceOf(Date);
+    expect(stored.startedAt?.getTime()).toBeGreaterThan(first.startedAt!.getTime());
     expect(stored.completedAt).toBeNull();
   });
 

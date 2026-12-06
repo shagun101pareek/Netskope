@@ -1,5 +1,8 @@
 const TOKEN_KEY = "netskope.accessToken";
 
+export type TrafficKind = "api" | "telemetry" | "asset" | "preflight" | "framework" | "document" | "static" | "other";
+export type Party = "first" | "third";
+
 export interface ScanRecord {
   id: string;
   url: string;
@@ -24,6 +27,12 @@ export interface RequestSummary {
   mimeType: string | null;
   bodySize: number | null;
   totalDuration: number | null;
+  kind: TrafficKind;
+  kindReason: string;
+  service: string | null;
+  party: Party;
+  operation: string | null;
+  pathTemplate: string;
 }
 
 export interface StackFrame {
@@ -82,6 +91,33 @@ export interface EndpointSummary {
   latestStatus: number | null;
   firstSeen: string;
   lastSeen: string;
+  party: Party;
+  service: string | null;
+  operations: string[];
+  queryKeys: string[];
+  statuses: number[];
+  contentType: string | null;
+  sampleUrl: string;
+  hasRequestBody: boolean;
+  hasResponseBody: boolean;
+}
+
+export interface EndpointList {
+  endpoints: EndpointSummary[];
+  totalRequests: number;
+  apiRequests: number;
+  setAside: { kind: TrafficKind; count: number }[];
+}
+
+export interface InferredNode {
+  types: string[];
+  presence: number;
+  samples: number;
+  nullable: boolean;
+  example: string | null;
+  confidence: "low" | "medium" | "high";
+  properties?: Record<string, InferredNode>;
+  items?: InferredNode;
 }
 
 export interface InvocationSummary {
@@ -100,7 +136,7 @@ export interface InvocationSummary {
 
 export interface InferredSchema {
   sampleCount: number;
-  node: unknown;
+  node: InferredNode | null;
   jsonSchema: Record<string, unknown> | null;
   note: string;
 }
@@ -167,6 +203,16 @@ export interface AnalyticsReport {
   statusDistribution: { label: string; count: number }[];
   resourceDistribution: { label: string; count: number }[];
   requestsOverTime: { label: string; count: number }[];
+  traffic: { kind: TrafficKind; count: number }[];
+  endpointCount: number;
+  firstPartyApiCount: number;
+  thirdPartyApiCount: number;
+  services: { host: string; service: string | null; party: Party; kinds: TrafficKind[]; count: number; apiCount: number }[];
+}
+
+export interface HealthReport {
+  status: "ok" | "degraded";
+  checks: { postgres: "up" | "down"; redis: "up" | "down"; worker: "up" | "down" };
 }
 
 export function readToken(): string | null {

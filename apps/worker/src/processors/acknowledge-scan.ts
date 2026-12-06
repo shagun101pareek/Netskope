@@ -2,8 +2,9 @@ import { ScanStatus, prisma } from "@netskope/database";
 
 /**
  * Marks a queued scan as accepted by this worker.
- * Capture runs after this returns. A second delivery of a scan that is
- * already RUNNING, COMPLETED, or FAILED does not change it again.
+ * Capture runs after this returns. A second delivery of a COMPLETED or FAILED
+ * scan does not change it. A second delivery of a RUNNING scan refreshes
+ * `startedAt` so stall recovery does not race the stuck-job reconciler.
  */
 export async function acknowledgeScan(scanId: string): Promise<void> {
   const accepted = await prisma.scan.updateMany({
@@ -12,6 +13,15 @@ export async function acknowledgeScan(scanId: string): Promise<void> {
   });
 
   if (accepted.count === 1) {
+    return;
+  }
+
+  const refreshed = await prisma.scan.updateMany({
+    where: { id: scanId, status: ScanStatus.RUNNING },
+    data: { startedAt: new Date() },
+  });
+
+  if (refreshed.count === 1) {
     return;
   }
 

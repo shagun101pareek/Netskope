@@ -46,6 +46,7 @@ export async function scanInsightRoutes(app: FastifyInstance): Promise<void> {
         sort?: string;
         limit?: string;
         initiator?: string;
+        kind?: string;
       };
       return listScanRequests(user.id, params.id, query);
     },

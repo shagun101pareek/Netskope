@@ -127,7 +127,7 @@ function contractTests(endpoint: string, method: string, group: ObservedCall[]):
     const mismatches = statuses.filter((status) => status !== expected);
     tests.push(
       finish({
-        name: `${method} ${endpoint} returns ${expected}`,
+        name: `${endpoint} returns ${expected}`,
         description: "The most common observed status. A later call that differs fails this observed-behavior check.",
         endpoint,
         method,
@@ -146,7 +146,7 @@ function contractTests(endpoint: string, method: string, group: ObservedCall[]):
     const other = group.filter((call) => call.mimeType && !call.mimeType.includes("json") && call.statusCode && call.statusCode < 400);
     tests.push(
       finish({
-        name: `${method} ${endpoint} responds with JSON`,
+        name: `${endpoint} responds with JSON`,
         description: "Passes when successful responses that declared a type used JSON.",
         endpoint,
         method,
@@ -167,7 +167,7 @@ function contractTests(endpoint: string, method: string, group: ObservedCall[]):
       const missing = bodies.filter((body) => !hasPath(body, path)).length;
       tests.push(
         finish({
-          name: `${method} ${endpoint} includes ${path}`,
+          name: `${endpoint} includes ${path}`,
           description: "The field was present on every JSON sample with at least two observations. This does not prove the API always returns it.",
           endpoint,
           method,
@@ -194,7 +194,7 @@ function performanceTests(endpoint: string, method: string, group: ObservedCall[
   const slow = durations.filter((value) => value > budget);
   return [
     finish({
-      name: `${method} ${endpoint} responds within ${budget} ms`,
+      name: `${endpoint} responds within ${budget} ms`,
       description: "Budget is 1000 ms, or the observed p95 when that is slower. Edit the expected value to change the budget.",
       endpoint,
       method,
@@ -213,7 +213,7 @@ function reliabilityTests(endpoint: string, method: string, group: ObservedCall[
   const transport = group.filter((call) => call.failureReason);
   const tests: GeneratedTest[] = [
     finish({
-      name: `${method} ${endpoint} has no server errors`,
+      name: `${endpoint} has no server errors`,
       description: "Fails when any captured call returned HTTP 500 or higher.",
       endpoint,
       method,
@@ -225,7 +225,7 @@ function reliabilityTests(endpoint: string, method: string, group: ObservedCall[
       failureReason: serverErrors.length === 0 ? null : `${serverErrors.length} response(s) were server errors.`,
     }),
     finish({
-      name: `${method} ${endpoint} completed in the browser`,
+      name: `${endpoint} completed in the browser`,
       description: "Fails when Chromium reported a transport failure or the request was still open.",
       endpoint,
       method,

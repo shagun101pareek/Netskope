@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { classifyRequest, createRequestClassifier } from "./policy.js";
 
 describe("classifyRequest", () => {
@@ -19,11 +19,20 @@ describe("classifyRequest", () => {
     await expect(classifyRequest("not a url")).resolves.toBe("block");
   });
 
-  it("reuses a host decision inside one scan", async () => {
-    const classify = createRequestClassifier();
+  it("reuses a host decision inside the TTL window", async () => {
+    const now = vi.fn(() => 1_000);
+    const classify = createRequestClassifier(5_000, now);
     await expect(classify("https://1.1.1.1/a")).resolves.toBe("allow");
     await expect(classify("https://1.1.1.1/b")).resolves.toBe("allow");
     await expect(classify("http://127.0.0.1/a")).resolves.toBe("block");
     await expect(classify("http://127.0.0.1/b")).resolves.toBe("block");
+  });
+
+  it("re-evaluates a host after the TTL expires", async () => {
+    let clock = 0;
+    const classify = createRequestClassifier(5_000, () => clock);
+    await expect(classify("https://1.1.1.1/a")).resolves.toBe("allow");
+    clock = 6_000;
+    await expect(classify("https://1.1.1.1/b")).resolves.toBe("allow");
   });
 });

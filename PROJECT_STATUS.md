@@ -68,14 +68,13 @@ Day 14:
 
 ## Pending tasks
 
-- The application images are defined and have not been built on this machine.
-- Days 6–14 are uncommitted.
+- Verify production image builds on this machine (`docker compose -f docker-compose.prod.yml build`).
+- Stage 3+ product work: durable endpoint/schema versions, Web Vitals, HAR/OpenAPI, collections, canvas dependency graph, observability. See `docs/ROADMAP.md`.
 
 ## Known bugs
 
-- Scans the worker had already marked `RUNNING` before capture existed are not replayed. Their queue jobs are finished. New scans go through capture.
-- The URL check and Chromium's connect are separate DNS lookups. A name can change address between them. Connections are not pinned to the resolved IP.
-- Host decisions are cached for the length of one scan, so a later request to the same host is not resolved again.
+- The URL check and Chromium's connect are still separate DNS lookups. Connections are not IP-pinned inside Chromium (TLS would break). Mitigations now: short TTL host decisions, optional Compose egress iptables (`EGRESS_GUARD=1`), internal `data` network for Postgres/Redis.
+- Full OpenTelemetry / Prometheus observability is not wired yet (Stage 6).
 
 ## Architectural decisions
 

@@ -54,9 +54,20 @@ Optional body field: `captureBodies` (boolean, default false). When true, the wo
 
 ## GET /api/v1/scans/:id/requests
 
-Requires authentication. Query: `q` matches the URL, `method`, `status` (`2xx`, `3xx`, `4xx`, `5xx`, `failed`, or an exact code), `requestClass` (`DOCUMENT`, `STATIC`, `API`, `OTHER`), `sort` (`timestamp`, `duration`, `status`, `url`), and `limit` from 1 to 500, default 200.
+Requires authentication. Query: `q` matches the URL, `method`, `status` (`2xx`, `3xx`, `4xx`, `5xx`, `failed`, or an exact code), `requestClass` (`DOCUMENT`, `STATIC`, `API`, `OTHER`), `sort` (`timestamp`, `duration`, `status`, `url`), `kind` (comma list of traffic kinds, see below), and `limit` from 1 to 500, default 200.
 
 Returns `{ "requests": [] }`. Each item has method, URL, class, status, failure reason, mime type, body size, and total duration. Headers and payloads are on the detail route.
+
+Each item also carries fields computed at read time, so older scans get them too:
+
+- `kind`: `api`, `telemetry` (analytics, ads, session-recording and error beacons), `asset` (images, icons, fonts or media loaded with `fetch()`), `preflight` (CORS `OPTIONS`), `framework` (RSC or page-data payloads, page prefetches), `document`, `static`, or `other`.
+- `kindReason`: which rule matched, e.g. `Google Analytics beacon` or `image/svg+xml loaded with Fetch`.
+- `service`: the recognised vendor (`Firebase`, `Stripe`, `Google Analytics`, …) or null.
+- `party`: `first` when the host shares the scanned page's registrable site, otherwise `third`.
+- `operation`: the GraphQL operation, JSON-RPC method, or gRPC-web method when one was found.
+- `pathTemplate`: the endpoint path with dynamic ids replaced, e.g. `/api/users/{id}`.
+
+Only `kind: "api"` calls feed endpoints, schemas, generated tests, comparisons, and API analytics.
 
 ## GET /api/v1/scans/:id/requests/:requestRowId
 
@@ -64,7 +75,7 @@ Requires authentication. Returns `{ "request": { ... } }` with redacted headers,
 
 ## GET /api/v1/scans/:id/analytics
 
-Requires authentication. Returns request count, failed count (status 400 or higher, or a failure reason), average latency in milliseconds, duplicate groups, the top duplicates, the five slowest requests, and a latency distribution. The average ignores rows whose total duration is null. It is null when no duration was measured.
+Requires authentication. Returns request count, failed count (status 400 or higher, or a failure reason), average latency in milliseconds, duplicate groups, the top duplicates, the five slowest requests, and a latency distribution. The average ignores rows whose total duration is null. It is null when no duration was measured. It also returns `traffic` (requests per kind), `endpointCount`, `firstPartyApiCount`, `thirdPartyApiCount`, and `services` (each host with its party, kinds, and API call count). Third-party is decided by registrable site, so `www.example.com` and `api.example.com` are first-party to each other.
 
 ## GET /api/v1/scans/compare?left=<id>&right=<id>
 
@@ -113,7 +124,7 @@ Reports process dependencies. No authentication. This route does not accept a UR
 
 All of these require authentication and a scan owned by the caller.
 
-`GET /api/v1/scans/:id/endpoints` groups API calls by method, host, and a normalized path. Filters: `method`, `status`, `domain`, `resourceType`, `endpoint`, `failed=1`, `slow=1`.
+`GET /api/v1/scans/:id/endpoints` groups API calls by method, host, and a normalized path. Filters: `method`, `status`, `domain`, `resourceType`, `endpoint`, `failed=1`, `slow=1`. Each endpoint has `party`, `service`, `operations`, `queryKeys` (names only), `statuses`, `contentType`, `sampleUrl`, `hasRequestBody`, and `hasResponseBody`. First-party endpoints sort first. The response also has `totalRequests`, `apiRequests`, and `setAside` — the count of non-API requests per kind.
 
 `GET /api/v1/scans/:id/invocations?key=` returns the captured calls for one endpoint key from the inventory.
 
