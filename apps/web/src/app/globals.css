@@ -1,21 +1,127 @@
 @import "tailwindcss";
 
+@theme {
+  --color-void: #05070b;
+  --color-base: #0a0d13;
+  --color-panel: #0f141c;
+  --color-raised: #151c27;
+  --color-hover: #1a2330;
+  --color-line: #1f2935;
+  --color-line-strong: #2c3949;
+  --color-ink: #e7edf5;
+  --color-soft: #b4bfcd;
+  --color-muted: #7d8a9c;
+  --color-faint: #4f5b6b;
+
+  --color-signal: #3ee6c0;
+  --color-signal-dim: #1f7f6b;
+  --color-violet: #9d8cff;
+  --color-amber: #ffb454;
+  --color-rose: #ff6b81;
+  --color-sky: #6cb6ff;
+  --color-pink: #ff7ac6;
+  --color-lime: #b8f26b;
+
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+
+  --animate-pulse-ring: pulse-ring 1.8s ease-out infinite;
+  --animate-rise: rise 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  --animate-scan: scan 2.4s linear infinite;
+  --animate-shimmer: shimmer 1.6s linear infinite;
+
+  @keyframes pulse-ring {
+    0% { box-shadow: 0 0 0 0 color-mix(in oklab, currentColor 55%, transparent); }
+    80%, 100% { box-shadow: 0 0 0 7px transparent; }
+  }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes scan {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(400%); }
+  }
+  @keyframes shimmer {
+    from { background-position: -200% 0; }
+    to { background-position: 200% 0; }
+  }
+}
+
 :root {
-  color-scheme: light;
-  --background: #f4f5f7;
-  --foreground: #14171c;
-  --muted: #5e6772;
-  --card: #ffffff;
-  --line: #e3e6eb;
+  color-scheme: dark;
+}
+
+html {
+  background: var(--color-void);
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family:
-    ui-sans-serif,
-    system-ui,
-    -apple-system,
-    "Segoe UI",
-    sans-serif;
+  background:
+    radial-gradient(1200px 600px at 85% -10%, color-mix(in oklab, var(--color-signal) 7%, transparent), transparent 60%),
+    radial-gradient(900px 500px at -10% 110%, color-mix(in oklab, var(--color-violet) 6%, transparent), transparent 60%),
+    var(--color-void);
+  background-attachment: fixed;
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-feature-settings: "cv11", "ss01", "tnum";
+}
+
+::selection {
+  background: color-mix(in oklab, var(--color-signal) 35%, transparent);
+  color: var(--color-ink);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-signal);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+@layer components {
+  .panel {
+    @apply rounded-xl border border-line bg-panel/80 backdrop-blur-sm;
+    box-shadow: 0 1px 0 0 rgb(255 255 255 / 0.03) inset, 0 20px 40px -24px rgb(0 0 0 / 0.6);
+  }
+  .panel-title {
+    @apply text-[11px] font-semibold tracking-[0.14em] text-muted uppercase;
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-line-strong bg-raised px-3 py-1.5 text-sm text-soft transition-colors hover:border-faint hover:bg-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-signal px-4 py-2 text-sm font-semibold text-void transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60;
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--color-signal) 60%, white 10%) inset, 0 8px 24px -10px var(--color-signal);
+  }
+  .field {
+    @apply w-full rounded-lg border border-line bg-base px-3 py-2 text-sm text-ink placeholder:text-faint transition-colors outline-none focus:border-signal-dim focus:ring-2 focus:ring-signal/15;
+  }
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-line px-2.5 py-1 text-xs text-muted transition-colors hover:border-line-strong hover:text-soft;
+  }
+  .chip-on {
+    @apply border-signal/40 bg-signal/10 text-signal hover:text-signal;
+  }
+  .mono {
+    font-family: var(--font-mono);
+    font-feature-settings: "zero", "ss02";
+  }
+  .grid-bg {
+    background-image:
+      linear-gradient(to right, rgb(255 255 255 / 0.035) 1px, transparent 1px),
+      linear-gradient(to bottom, rgb(255 255 255 / 0.035) 1px, transparent 1px);
+    background-size: 28px 28px;
+    mask-image: radial-gradient(ellipse at center, black 30%, transparent 75%);
+  }
+  .skeleton {
+    @apply rounded-md;
+    background: linear-gradient(90deg, var(--color-raised) 0%, var(--color-hover) 50%, var(--color-raised) 100%);
+    background-size: 200% 100%;
+    animation: var(--animate-shimmer);
+  }
 }

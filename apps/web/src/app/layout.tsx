@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Netskope",
-  description: "Website API discovery and performance intelligence",
+  title: "Netskope — API observatory",
+  description: "Map the APIs your website actually calls: endpoints, latency, schemas and regressions from a sandboxed browser capture.",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
