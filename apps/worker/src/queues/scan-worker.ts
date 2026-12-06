@@ -1,5 +1,11 @@
 import { createRequire } from "node:module";
-import { SCAN_QUEUE_NAME, scanEventChannel, type ScanJobData, type ScanStatusEvent } from "@netskope/shared";
+import {
+  SCAN_LOCK_DURATION_MS,
+  SCAN_QUEUE_NAME,
+  scanEventChannel,
+  type ScanJobData,
+  type ScanStatusEvent,
+} from "@netskope/shared";
 import { UrlPolicyError } from "@netskope/shared/url-policy";
 import type { Job, Worker } from "bullmq";
 
@@ -10,10 +16,13 @@ import type { Logger } from "pino";
 import { captureScan } from "../browser/capture.js";
 import { PermanentScanError } from "../browser/errors.js";
 import { acknowledgeScan, failScan } from "../processors/acknowledge-scan.js";
+import { createScanDeadLetterQueue, enqueueDeadLetter } from "./dead-letter.js";
 
 const FALLBACK_FAILURE_MESSAGE = "The scan could not be completed.";
 
 export function startScanWorker(redisUrl: string, logger: Logger, events?: Redis): Worker<ScanJobData> {
+  const dlq = createScanDeadLetterQueue(redisUrl);
+
   const publish = async (scanId: string, event: ScanStatusEvent): Promise<void> => {
     if (!events) {
       return;
@@ -50,6 +59,9 @@ export function startScanWorker(redisUrl: string, logger: Logger, events?: Redis
         maxRetriesPerRequest: null,
       },
       concurrency: 2,
+      lockDuration: SCAN_LOCK_DURATION_MS,
+      stalledInterval: 30_000,
+      maxStalledCount: 2,
     },
   );
 
@@ -76,9 +88,25 @@ export function startScanWorker(redisUrl: string, logger: Logger, events?: Redis
     logger.error({ err: error, scanId: job.data.scanId }, "scan job failed");
     void failScan(job.data.scanId, message)
       .then(() => publish(job.data.scanId, { type: "status", status: "FAILED", errorMessage: message }))
+      .then(() =>
+        enqueueDeadLetter(dlq, {
+          sourceQueue: "scans",
+          entityId: job.data.scanId,
+          failedAt: new Date().toISOString(),
+          errorMessage: message,
+          attemptsMade: job.attemptsMade,
+          jobId: job.id,
+        }),
+      )
       .catch((updateError: unknown) => {
         logger.error({ err: updateError, scanId: job.data.scanId }, "failed to record the scan failure");
       });
+  });
+
+  worker.on("closed", () => {
+    void dlq.close().catch((error: unknown) => {
+      logger.warn({ err: error }, "scan dead-letter queue close failed");
+    });
   });
 
   return worker;
