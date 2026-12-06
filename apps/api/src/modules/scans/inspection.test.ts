@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   buildDependencyGraph,
+  classifyTraffic,
   compareEndpoints,
+  describeOperation,
   generateObservedTests,
   identifyEndpoint,
   inferSchema,
+  partyOf,
   prepareReplayRequest,
+  siteOf,
   redactJsonValue,
   redactPayload,
   responseBodyDecision,
@@ -105,6 +109,43 @@ describe("inspection", () => {
     ]);
     expect(graph.edges).toEqual([{ from: "script", to: "api", kind: "script" }]);
     expect(graph.nodes.find((node) => node.id === "other")?.independent).toBe(true);
+  });
+
+  it("keeps application APIs and sets aside beacons, assets, preflights and framework payloads", () => {
+    const kind = (url: string, resourceType: string, mimeType: string | null, method = "GET") =>
+      classifyTraffic({ method, url, resourceType, requestClass: "API", mimeType }).kind;
+
+    expect(kind("https://www.youtube.com/youtubei/v1/guide?prettyPrint=false", "Fetch", "application/json", "POST")).toBe("api");
+    expect(kind("https://www.youtube.com/api/jnn/v1/GenerateIT", "XHR", "application/json+protobuf", "POST")).toBe("api");
+    expect(kind("https://example.com/api/metrics", "Fetch", "application/json")).toBe("api");
+    expect(kind("https://firebase.googleapis.com/v1alpha/projects/-/apps/1:2:web:3/webConfig", "Fetch", "application/json")).toBe("api");
+
+    expect(kind("https://www.google-analytics.com/g/collect?v=2&tid=G-1", "Fetch", "text/plain", "POST")).toBe("telemetry");
+    expect(kind("https://e.clarity.ms/collect", "XHR", "text/plain", "POST")).toBe("telemetry");
+    expect(kind("https://googleads.g.doubleclick.net/pagead/id?slf_rd=1", "XHR", "application/json")).toBe("telemetry");
+    expect(kind("https://www.youtube.com/youtubei/v1/log_event?alt=json", "Fetch", "application/json", "POST")).toBe("telemetry");
+    expect(kind("https://stats.g.doubleclick.net/g/collect?v=2", "Ping", "text/plain", "POST")).toBe("telemetry");
+
+    expect(kind("https://fonts.gstatic.com/s/i/youtube_fill_experimental/home/v11/24px.svg", "Fetch", "image/svg+xml")).toBe("asset");
+    expect(kind("https://rr3---sn-q4fl6n6z.googlevideo.com/videoplayback?expire=1", "Fetch", null)).toBe("asset");
+    expect(kind("https://example.com/api/items", "Preflight", null, "OPTIONS")).toBe("preflight");
+    expect(kind("https://dashboard.example.com/login?_rsc=n6w5a", "Fetch", "text/x-component")).toBe("framework");
+  });
+
+  it("names GraphQL and JSON-RPC operations and compares sites, not hosts", () => {
+    expect(describeOperation("https://example.com/graphql", JSON.stringify({ operationName: "GetViewer", query: "query GetViewer { me { id } }" }))).toBe("GetViewer");
+    expect(describeOperation("https://example.com/graphql", JSON.stringify({ query: "mutation AddItem($x: ID) { add(x: $x) }" }))).toBe("mutation AddItem");
+    expect(describeOperation("https://example.com/rpc", JSON.stringify({ jsonrpc: "2.0", method: "eth_blockNumber", id: 1 }))).toBe("eth_blockNumber");
+    expect(describeOperation("https://example.com/api/users", null)).toBeNull();
+    expect(siteOf("www.youtube.com")).toBe("youtube.com");
+    expect(siteOf("api.shop.co.uk")).toBe("shop.co.uk");
+    expect(partyOf("https://api.example.com/v1/a", "https://www.example.com/")).toBe("first");
+    expect(partyOf("https://firebase.googleapis.com/v1", "https://dashboard.stance.health/")).toBe("third");
+  });
+
+  it("names generated tests once per method", () => {
+    const tests = generateObservedTests([call()]);
+    expect(tests.every((test) => !test.name.startsWith("GET GET"))).toBe(true);
   });
 
   it("drops captured credentials and requires confirmation for a replay", () => {
