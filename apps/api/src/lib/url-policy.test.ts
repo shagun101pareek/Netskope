@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { assertSafeScanUrl, isBlockedAddress } from "./url-policy.js";
+import {
+  assertSafeScanDestination,
+  assertSafeScanUrl,
+  dnsAnswersBecameUnsafe,
+  isBlockedAddress,
+} from "./url-policy.js";
 
 const publicResolver = async () => ["93.184.216.34"];
 
@@ -61,5 +66,31 @@ describe("isBlockedAddress", () => {
   it("treats an IPv4-mapped loopback address as blocked", () => {
     expect(isBlockedAddress("::ffff:127.0.0.1")).toBe(true);
     expect(isBlockedAddress("1.1.1.1")).toBe(false);
+  });
+});
+
+describe("assertSafeScanDestination", () => {
+  it("returns resolved addresses for a hostname", async () => {
+    await expect(
+      assertSafeScanDestination("https://example.com/path", async () => ["93.184.216.34"]),
+    ).resolves.toEqual({
+      url: "https://example.com/path",
+      addresses: ["93.184.216.34"],
+    });
+  });
+
+  it("returns an empty address list for a literal public IP", async () => {
+    await expect(assertSafeScanDestination("https://1.1.1.1/health", async () => [])).resolves.toEqual({
+      url: "https://1.1.1.1/health",
+      addresses: [],
+    });
+  });
+});
+
+describe("dnsAnswersBecameUnsafe", () => {
+  it("flags empty answers and newly blocked addresses", () => {
+    expect(dnsAnswersBecameUnsafe(["93.184.216.34"], [])).toBe(true);
+    expect(dnsAnswersBecameUnsafe(["93.184.216.34"], ["10.0.0.5"])).toBe(true);
+    expect(dnsAnswersBecameUnsafe(["93.184.216.34"], ["93.184.216.34", "1.1.1.1"])).toBe(false);
   });
 });

@@ -1,5 +1,12 @@
 # Application images plus Postgres and Redis.
 # Local development keeps using docker-compose.yml for the data services only.
+#
+# Networks:
+# - `data` is internal-only so Postgres and Redis are not reachable from the
+#   public edge. API and worker join both networks.
+# - `edge` carries published ports and worker egress to the public internet.
+# Application URL policy still gates destinations; optional egress iptables
+# are documented in infra/docker/README.md.
 
 name: netskope-prod
 
@@ -9,10 +16,12 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: netskope
-      POSTGRES_PASSWORD: netskope
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-netskope}
       POSTGRES_DB: netskope
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    networks:
+      - data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U netskope -d netskope"]
       interval: 5s
@@ -25,6 +34,8 @@ services:
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redis_data:/data
+    networks:
+      - data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -37,7 +48,7 @@ services:
       dockerfile: apps/api/Dockerfile
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql://netskope:netskope@postgres:5432/netskope?schema=public
+      DATABASE_URL: postgresql://netskope:${POSTGRES_PASSWORD:-netskope}@postgres:5432/netskope?schema=public
       REDIS_URL: redis://redis:6379
       ACCESS_TOKEN_SECRET: ${ACCESS_TOKEN_SECRET:?set ACCESS_TOKEN_SECRET to at least 32 characters}
       WEB_ORIGIN: http://localhost:3010
@@ -45,6 +56,11 @@ services:
       API_PORT: 3011
     ports:
       - "3011:3011"
+    networks:
+      - data
+      - edge
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       postgres:
         condition: service_healthy
@@ -58,8 +74,17 @@ services:
     restart: unless-stopped
     shm_size: 1gb
     environment:
-      DATABASE_URL: postgresql://netskope:netskope@postgres:5432/netskope?schema=public
+      DATABASE_URL: postgresql://netskope:${POSTGRES_PASSWORD:-netskope}@postgres:5432/netskope?schema=public
       REDIS_URL: redis://redis:6379
+      # Set EGRESS_GUARD=1 and uncomment cap_add to enable iptables SSRF egress rules.
+      EGRESS_GUARD: ${EGRESS_GUARD:-0}
+    networks:
+      - data
+      - edge
+    security_opt:
+      - no-new-privileges:true
+    # cap_add:
+    #   - NET_ADMIN
     depends_on:
       postgres:
         condition: service_healthy
@@ -75,8 +100,17 @@ services:
     restart: unless-stopped
     ports:
       - "3010:3010"
+    networks:
+      - edge
+    security_opt:
+      - no-new-privileges:true
     environment:
       API_URL: http://localhost:3011
+
+networks:
+  data:
+    internal: true
+  edge:
 
 volumes:
   postgres_data:

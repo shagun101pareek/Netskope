@@ -26,6 +26,7 @@ blockList.addAddress("::", "ipv6");
 blockList.addAddress("::1", "ipv6");
 blockList.addSubnet("64:ff9b::", 96, "ipv6");
 blockList.addSubnet("64:ff9b:1::", 48, "ipv6");
+blockList.addSubnet("100::", 64, "ipv6");
 blockList.addSubnet("2001::", 32, "ipv6");
 blockList.addSubnet("2001:db8::", 32, "ipv6");
 blockList.addSubnet("2002::", 16, "ipv6");
@@ -46,7 +47,7 @@ const BLOCKED_HOSTS = new Set([
   "kubernetes.default.svc",
 ]);
 
-const BLOCKED_SUFFIXES = [".localhost", ".local", ".localdomain", ".internal", ".home.arpa"];
+const BLOCKED_SUFFIXES = [".localhost", ".local", ".localdomain", ".internal", ".home.arpa", ".svc", ".cluster.local"];
 
 export class UrlPolicyError extends Error {
   constructor(message: string) {
@@ -57,15 +58,39 @@ export class UrlPolicyError extends Error {
 
 export type HostResolver = (hostname: string) => Promise<string[]>;
 
+/** Normalized URL plus the addresses DNS returned for hostname destinations. */
+export type SafeScanDestination = {
+  url: string;
+  /** Empty when the hostname was already a literal IP. */
+  addresses: string[];
+};
+
 /**
  * Decides whether a URL is safe to connect to. This does not fetch the page.
  * The API uses it before creating a scan. The worker uses it again for the
  * navigation URL and for every request the page makes, including redirects.
+ *
+ * DNS is re-checked on each call. Callers that cache host decisions must use
+ * a short TTL so a rebinding name cannot stay allowed for an entire scan.
+ * Application checks alone do not pin Chromium's connect; pair this with
+ * network egress controls in production.
  */
 export async function assertSafeScanUrl(
   input: string,
   resolveHosts: HostResolver = resolveHostAddresses,
 ): Promise<string> {
+  const destination = await assertSafeScanDestination(input, resolveHosts);
+  return destination.url;
+}
+
+/**
+ * Same policy as {@link assertSafeScanUrl}, and returns the resolved addresses
+ * so callers can detect DNS changes between checks.
+ */
+export async function assertSafeScanDestination(
+  input: string,
+  resolveHosts: HostResolver = resolveHostAddresses,
+): Promise<SafeScanDestination> {
   if (input.length === 0 || input.length > MAX_URL_LENGTH) {
     throw new UrlPolicyError("Enter an absolute http or https URL.");
   }
@@ -94,12 +119,13 @@ export async function assertSafeScanUrl(
     throw new UrlPolicyError("That URL is not eligible for scanning.");
   }
 
+  let addresses: string[] = [];
+
   if (isIP(hostname) !== 0) {
     if (isBlockedAddress(hostname)) {
       throw new UrlPolicyError("That URL is not eligible for scanning.");
     }
   } else {
-    let addresses: string[];
     try {
       addresses = await withTimeout(resolveHosts(hostname), DNS_TIMEOUT_MS);
     } catch (error) {
@@ -120,7 +146,19 @@ export async function assertSafeScanUrl(
     url.port = "";
   }
 
-  return url.toString();
+  return { url: url.toString(), addresses };
+}
+
+/**
+ * Returns true when a fresh DNS answer set is empty or contains a blocked
+ * address. Used after a host-decision TTL expires to catch rebinding that
+ * swaps a previously public answer for a private or link-local one.
+ */
+export function dnsAnswersBecameUnsafe(_previous: string[], next: string[]): boolean {
+  if (next.length === 0) {
+    return true;
+  }
+  return next.some((address) => isBlockedAddress(address));
 }
 
 export async function resolveHostAddresses(hostname: string): Promise<string[]> {
